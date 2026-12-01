@@ -100,6 +100,7 @@ class Nimbie:
 
         self.out_ep.write(message)
         response = self.get_response()
+        self.last_response = response
         return self.extract_statuscode(response)
 
     def get_response(self, minimum=1) -> List[str]:
@@ -128,21 +129,47 @@ class Nimbie:
         return messages
 
     @staticmethod
-    def extract_statuscode(response_list: List[str]) -> str:
-        """Attempt to extract the Nimbie's status code from a sequence of its messages
-
-        The Nimbie responds to commands with an undefined number of 
-        empty messages, then the message "OK", and finally its status code.
-        This function extracts and returns the status code.
-        """
+    def _after_ok(response_list: List[str]) -> List[str]:
         try:
             ok_index = response_list.index("OK")
         except ValueError:
             raise ValueError("Expected message 'OK' from nimbie "
                              +"but did not receive message. Instead got "
                              +str(response_list))
+        return response_list[ok_index + 1:]
 
-        return response_list[ok_index + 1]
+    @staticmethod
+    def extract_statuscode(response_list: List[str]) -> str:
+        """Attempt to extract the Nimbie's status code from a sequence of its messages
+
+        The Nimbie responds to commands with an undefined number of
+        empty messages, then the message "OK", and then its status code.
+        Some units send a state string such as "{1100011xx}" between "OK"
+        and the status code, so this returns the first "AT+" message after
+        "OK", or the message right after "OK" if there is none.
+        """
+        after = Nimbie._after_ok(response_list)
+        for message in after:
+            if isinstance(message, str) and message.startswith("AT+"):
+                return message
+        if not after:
+            raise ValueError("No message after 'OK' from nimbie. Got " + str(response_list))
+        return after[0]
+
+    @staticmethod
+    def extract_state_string(response_list: List[str]) -> str:
+        """Find the state string in the Nimbie's reply to the state query (0x43).
+
+        Units that send "{1100011xx}" before the status code return that;
+        otherwise the message right after "OK" is the state string.
+        """
+        after = Nimbie._after_ok(response_list)
+        for message in after:
+            if isinstance(message, str) and message.startswith("{"):
+                return message
+        if not after:
+            raise ValueError("No message after 'OK' from nimbie. Got " + str(response_list))
+        return after[0]
 
     @staticmethod
     def array_to_string(array: array) -> str:
@@ -177,7 +204,9 @@ class Nimbie:
         
         Returns an exception on error codes and a string on status codes.
         """
-        assert statuscode[0:3] == "AT+" # The prefix for all status codes
+        if not isinstance(statuscode, str) or not statuscode.startswith("AT+"):
+            # The prefix for all status codes
+            raise ValueError(f"Expected a status code starting with 'AT+' from nimbie, got {statuscode!r}")
         code = statuscode[3:] # The part that changes
 
         if (code == "S12"):
@@ -235,13 +264,18 @@ class Nimbie:
             disk_lifted
             tray_out
         """
-        state_str = self.send_command(0x43)
-        
+        state_str = self.get_state_string()
+
         return {"disk_available": state_str[2] == "1",
                 "disk_in_open_tray": state_str[4] == "1",
                 "disk_lifted": state_str[5] == "1",
                 "tray_out": state_str[6] == "1",
         }
+
+    def get_state_string(self) -> str:
+        """Query the Nimbie and return its raw state string"""
+        self.send_command(0x43)
+        return self.extract_state_string(self.last_response)
 
     def disk_available(self) -> bool:
         """Whether or not a disk is available in the input queue"""

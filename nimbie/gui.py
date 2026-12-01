@@ -201,7 +201,7 @@ class Controller:
     def _refresh_state(self) -> None:
         self.local.quiet = True
         try:
-            self.raw_state = self.nimbie.send_command(0x43)
+            self.raw_state = self.nimbie.get_state_string()
             self.state = _parse_state(self.raw_state)
         finally:
             self.local.quiet = False

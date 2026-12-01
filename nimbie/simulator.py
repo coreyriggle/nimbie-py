@@ -130,18 +130,19 @@ class SimulatedHardware:
 
     # ----- USB protocol ----------------------------------------------------
     def state_string(self) -> str:
+        # Same layout as a real NB21, e.g. "{1100011xx}".
         # driver.get_state reads characters 2, 4, 5 and 6 of this string
         bit = lambda b: "1" if b else "0"
-        return ("S0"
+        return ("{1"
                 + bit(bool(self.queue)) + "0"
                 + bit(self.tray_disk is not None and self.tray_out)
                 + bit(self.lifted_disk is not None)
-                + bit(self.tray_out))
+                + bit(self.tray_out) + "1xx}")
 
     def execute(self, cmd: bytes) -> str:
         op, arg = cmd[0], cmd[1]
         if op == 0x43:  # 'C': query state
-            return self.state_string()
+            return "AT+O"
 
         time.sleep(self.latency)  # mechanical movement
         if op == 0x52 and arg == 0x01:  # place next disk on tray
@@ -178,8 +179,9 @@ class SimulatedHardware:
         packet = bytes(packet)
         with self.lock:
             status = self.execute(packet[2:8])
-            # Same sequence the real unit sends: empty, "OK", status, empty
-            for message in ("", "OK", status, ""):
+            # Same sequence a real NB21 sends: empty, "OK", the state string
+            # (after the command has run), the status code, empty
+            for message in ("", "OK", self.state_string(), status, ""):
                 data = array("B", message.encode("ascii") + b"\0") if message else array("B")
                 self.outbox.append(data)
 
