@@ -18,6 +18,8 @@ nimbie-env/bin/pip install git+https://github.com/coreyriggle/nimbie-py
 nimbie-env/bin/nimbie-gui
 ```
 
+If you install with `pip install --user` (or pip falls back to a user install) and the shell can't find `nimbie-gui`, the folder pip put it in isn't on your PATH. Run `python3 -m nimbie.gui` instead, or use pipx.
+
 To install a specific release, add its tag to the URL, for example `git+https://github.com/coreyriggle/nimbie-py@v0.1.0`.
 
 libusb comes bundled through the `libusb-package` dependency, so you don't need to install it separately on macOS, Linux or Windows.
