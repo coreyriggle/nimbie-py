@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nimbie NB21 Control</title>
+<link rel="stylesheet" href="/style.css">
+<script>window.NIMBIE_TOKEN = "__TOKEN__";</script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Nimbie NB21</h1>
+    <span class="sub">nimbie-py control panel</span>
+  </div>
+  <form id="connect-form" class="connect">
+    <label>Device
+      <select id="mode">
+        <option value="sim">Simulator</option>
+        <option value="usb">USB device</option>
+      </select>
+    </label>
+    <label>Tray control
+      <select id="tray"></select>
+    </label>
+    <button type="submit" id="connect-btn" class="primary">Connect</button>
+    <button type="button" id="disconnect-btn" hidden>Disconnect</button>
+    <span id="conn-pill" class="pill">Not connected</span>
+  </form>
+</header>
+
+<main>
+  <section class="left">
+    <div class="card machine-card">
+      <div class="card-head">
+        <h2>Machine</h2>
+        <span id="job-pill" class="pill idle">Idle</span>
+      </div>
+      <svg id="machine" viewBox="0 0 380 330" role="img" aria-label="Diagram of the Nimbie autoloader">
+        <!-- input spindle -->
+        <g id="hopper">
+          <rect x="34" y="10" width="132" height="112" rx="6" class="frame"/>
+          <line x1="100" y1="16" x2="100" y2="118" class="spindle"/>
+          <g id="hopper-disks"></g>
+          <text x="100" y="140" class="lbl" text-anchor="middle" id="hopper-label">Input</text>
+        </g>
+        <!-- dropper / picker -->
+        <g id="picker">
+          <rect x="44" y="150" width="112" height="9" rx="3" class="arm"/>
+          <rect id="picker-disk" x="48" y="161" width="104" height="6" rx="3" class="disk" opacity="0"/>
+        </g>
+        <!-- drive -->
+        <rect x="186" y="170" width="168" height="62" rx="6" class="frame drive"/>
+        <text x="270" y="224" class="lbl" text-anchor="middle">Optical drive</text>
+        <g id="tray-g">
+          <rect x="196" y="188" width="140" height="10" rx="2" class="tray"/>
+          <rect id="tray-disk" x="198" y="182" width="104" height="6" rx="3" class="disk" opacity="0"/>
+        </g>
+        <!-- bins -->
+        <rect x="34" y="250" width="132" height="62" rx="6" class="frame bin accept"/>
+        <text x="100" y="326" class="lbl" text-anchor="middle">Accept</text>
+        <g id="accept-disks"></g>
+        <text id="accept-count" x="100" y="286" class="count" text-anchor="middle"></text>
+        <rect x="222" y="250" width="132" height="62" rx="6" class="frame bin reject"/>
+        <text x="288" y="326" class="lbl" text-anchor="middle">Reject</text>
+        <g id="reject-disks"></g>
+        <text id="reject-count" x="288" y="286" class="count" text-anchor="middle"></text>
+      </svg>
+      <p id="machine-note" class="note"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Sensors <code>get_state()</code></h2>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="autopoll" checked> Live</label>
+          <button id="refresh-btn" class="small">Refresh</button>
+        </div>
+      </div>
+      <ul class="leds">
+        <li data-key="disk_available"><i></i>disk_available</li>
+        <li data-key="tray_out"><i></i>tray_out</li>
+        <li data-key="disk_in_open_tray"><i></i>disk_in_open_tray</li>
+        <li data-key="disk_lifted"><i></i>disk_lifted</li>
+      </ul>
+      <p class="note">Raw state string: <code id="raw-state">—</code></p>
+    </div>
+
+    <div class="card" id="sim-card" hidden>
+      <div class="card-head"><h2>Simulator</h2></div>
+      <div class="row wrap">
+        <button data-sim="add" data-count="1">+1 disk</button>
+        <button data-sim="add" data-count="5">+5 disks</button>
+        <button data-sim="clear">Empty bins</button>
+        <button data-sim="reset">Reset</button>
+      </div>
+      <label class="slider">Motion time <output id="lat-out"></output>
+        <input type="range" id="latency" min="0" max="2" step="0.1"></label>
+      <label class="slider">Readable disks <output id="good-out"></output>
+        <input type="range" id="good" min="0" max="1" step="0.05"></label>
+      <p class="note">The simulator answers the same USB packets as an NB21. New disks are
+        readable at the chance set above, which the batch tab's “simulated read” uses.</p>
+    </div>
+  </section>
+
+  <section class="right">
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="controls" aria-selected="true">Controls</button>
+      <button role="tab" data-tab="batch">Batch run</button>
+      <button role="tab" data-tab="raw">Raw commands</button>
+      <button role="tab" data-tab="codes">Status codes</button>
+    </nav>
+
+    <div class="tab card" id="tab-controls">
+      <h3>High-level sequences</h3>
+      <p class="note">Each one combines the tray and dropper steps, checking the tray state first.</p>
+      <div class="actions">
+        <button data-action="load_next_disk" class="primary"><b>Load next disk</b><code>load_next_disk()</code><span>open tray → place → close tray</span></button>
+        <button data-action="accept_current_disk" class="good"><b>Accept current disk</b><code>accept_current_disk()</code><span>open → lift → close → drop to accept</span></button>
+        <button data-action="reject_current_disk" class="bad"><b>Reject current disk</b><code>reject_current_disk()</code><span>open → lift → close → drop to reject</span></button>
+      </div>
+
+      <h3>Dropper primitives</h3>
+      <p class="note">Single Nimbie commands. Use them in the wrong order to see the hardware error codes.</p>
+      <div class="actions">
+        <button data-action="place_disk"><b>Place disk</b><code>place_disk() · R 01</code><span>Next disk from the queue onto the open tray</span></button>
+        <button data-action="lift_disk"><b>Lift disk</b><code>lift_disk() · G 01</code><span>Pick the disk up off the open tray</span></button>
+        <button data-action="accept_disk"><b>Drop to accept</b><code>accept_disk() · R 02</code><span>Release the lifted disk (tray closed)</span></button>
+        <button data-action="reject_disk"><b>Drop to reject</b><code>reject_disk() · R 03</code><span>Release the lifted disk (tray closed)</span></button>
+      </div>
+
+      <h3>Drive tray</h3>
+      <p class="note">The tray belongs to the optical drive, so the OS moves it through <code>open_tray_fn</code> / <code>close_tray_fn</code>.</p>
+      <div class="actions">
+        <button data-tray="open"><b>Open tray</b><code>open_tray_fn()</code><span>Always sends the command</span></button>
+        <button data-tray="close"><b>Close tray</b><code>close_tray_fn()</code><span>Always sends the command</span></button>
+        <button data-action="maybe_open_tray"><b>Open if closed</b><code>maybe_open_tray()</code><span>Checks tray_out first</span></button>
+        <button data-action="maybe_close_tray"><b>Close if open</b><code>maybe_close_tray()</code><span>Checks tray_out first</span></button>
+      </div>
+
+      <h3>Queries</h3>
+      <div class="actions compact">
+        <button data-action="get_state"><code>get_state()</code></button>
+        <button data-action="disk_available"><code>disk_available()</code></button>
+        <button data-action="is_tray_out"><code>is_tray_out()</code></button>
+        <button data-action="is_disk_in_open_tray"><code>is_disk_in_open_tray()</code></button>
+      </div>
+      <p class="result" id="last-result"></p>
+    </div>
+
+    <div class="tab card" id="tab-batch" hidden>
+      <h3>Process the whole stack</h3>
+      <p class="note"><code>map_over_disks(callback)</code> loads each disk, calls your callback, and accepts it
+        if the callback returns <code>True</code> or rejects it if it returns <code>False</code>. It stops when the
+        input queue is empty. <code>map_over_disks_forever</code> then waits for more disks.</p>
+      <form id="batch-form">
+        <fieldset>
+          <legend>Callback</legend>
+          <label class="radio"><input type="radio" name="strategy" value="simulated" checked>
+            <span><b>Simulated read</b> Accept readable disks, reject bad ones (simulator only)</span></label>
+          <label class="radio"><input type="radio" name="strategy" value="ask">
+            <span><b>Ask me</b> Show a prompt for each disk</span></label>
+          <label class="radio"><input type="radio" name="strategy" value="random">
+            <span><b>Random</b> Accept with probability <input type="number" id="probability" value="0.5" min="0" max="1" step="0.1"></span></label>
+          <label class="radio"><input type="radio" name="strategy" value="accept">
+            <span><b>Accept all</b> Always return True</span></label>
+          <label class="radio"><input type="radio" name="strategy" value="reject">
+            <span><b>Reject all</b> Always return False</span></label>
+          <label class="radio"><input type="radio" name="strategy" value="command">
+            <span><b>Shell command</b> Exit status 0 accepts, anything else rejects
+              <input type="text" id="command" placeholder="e.g. ddrescue /dev/disk2 out.iso" spellcheck="false"></span></label>
+        </fieldset>
+        <div class="row wrap">
+          <label>Read time per disk <input type="number" id="read-time" value="1" min="0" step="0.5"> s</label>
+          <label class="check"><input type="checkbox" id="forever"> Run forever (<code>map_over_disks_forever</code>)</label>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary" id="batch-start">Start</button>
+          <button type="button" class="stop" id="batch-stop">Stop</button>
+        </div>
+      </form>
+      <div class="stats" id="batch-stats">
+        <div><span id="st-processed">0</span>processed</div>
+        <div class="good"><span id="st-accepted">0</span>accepted</div>
+        <div class="bad"><span id="st-rejected">0</span>rejected</div>
+        <div><span id="st-current">—</span>current</div>
+      </div>
+    </div>
+
+    <div class="tab card" id="tab-raw" hidden>
+      <h3>Send a raw command</h3>
+      <p class="note"><code>send_command(*bytes)</code> sends up to six bytes in an 8-byte packet (bytes 2–7),
+        reads replies until an empty message, and returns the message after <code>OK</code>.
+        Every packet appears in the log below.</p>
+      <form id="raw-form" class="row wrap">
+        <input type="text" id="raw-bytes" value="43" spellcheck="false" aria-label="Hex bytes">
+        <button type="submit" class="primary">Send</button>
+      </form>
+      <div class="row wrap presets">
+        <span class="note">Presets:</span>
+        <button data-raw="43">43 · state</button>
+        <button data-raw="52 01">52 01 · place</button>
+        <button data-raw="47 01">47 01 · lift</button>
+        <button data-raw="52 02">52 02 · accept</button>
+        <button data-raw="52 03">52 03 · reject</button>
+      </div>
+      <p class="result" id="raw-result"></p>
+    </div>
+
+    <div class="tab card" id="tab-codes" hidden>
+      <h3>Status codes</h3>
+      <p class="note">What <code>decode_statuscode()</code> returns for each code. <code>try_command()</code> raises the
+        errors; they all subclass <code>HardwareStateError</code>.</p>
+      <table id="codes"><thead><tr><th>Code</th><th>Result</th><th>Message</th></tr></thead><tbody></tbody></table>
+    </div>
+
+    <div class="card log-card">
+      <div class="card-head">
+        <h2>Log</h2>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="show-usb" checked> USB packets</label>
+          <label class="check"><input type="checkbox" id="show-poll"> State polls</label>
+          <button id="clear-log" class="small">Clear</button>
+        </div>
+      </div>
+      <ol id="log"></ol>
+    </div>
+  </section>
+</main>
+
+<dialog id="prompt">
+  <form method="dialog">
+    <h2 id="prompt-title"></h2>
+    <p id="prompt-text"></p>
+    <div class="row" id="prompt-buttons"></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>
