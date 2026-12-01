@@ -96,6 +96,38 @@ async function init() {
     });
   });
   $("#batch-stop").addEventListener("click", () => post("/api/stop"));
+
+  // copy discs: remember the settings between visits
+  const saved = JSON.parse(localStorage.getItem("nimbie-copy") || "{}");
+  $("#copy-dest").value = saved.dest || info.default_dest;
+  if (saved.pattern) $("#copy-pattern").value = saved.pattern;
+  $("#copy-ask").checked = !!saved.ask_name;
+  $("#copy-disc-path").value = saved.disc_path || "";
+  if (saved.mount_timeout) $("#copy-timeout").value = saved.mount_timeout;
+  $("#copy-forever").checked = !!saved.forever;
+  if (saved.disc_path) $("#copy-advanced").open = true;
+  if (!info.auto_detect) {
+    $("#copy-advanced").open = true;
+    $("#copy-detect-note").textContent = `Automatic detection isn't available on ${info.platform}: ` +
+      "enter where the disc appears, e.g. D:\\";
+  }
+  const showExample = () => { $("#copy-example").textContent = examplePattern($("#copy-pattern").value); };
+  $("#copy-pattern").addEventListener("input", showExample);
+  showExample();
+  $("#copy-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const opts = {
+      dest: $("#copy-dest").value.trim(),
+      pattern: $("#copy-pattern").value.trim(),
+      ask_name: $("#copy-ask").checked,
+      disc_path: $("#copy-disc-path").value.trim(),
+      mount_timeout: Number($("#copy-timeout").value) || 90,
+      forever: $("#copy-forever").checked,
+    };
+    localStorage.setItem("nimbie-copy", JSON.stringify(opts));
+    post("/api/copy", opts);
+  });
+  $("#copy-stop").addEventListener("click", () => post("/api/stop"));
   $("#prompt").addEventListener("cancel", e => e.preventDefault());
   $("#command").addEventListener("focus", () => { $("input[value=command]").checked = true; });
   $("#probability").addEventListener("focus", () => { $("input[value=random]").checked = true; });
@@ -159,8 +191,9 @@ function render() {
   $("#job-pill").textContent = busy ? `Running ${s.job}` : "Idle";
   $("#job-pill").className = "pill " + (busy ? "busy" : "idle");
 
-  $$("[data-action], [data-tray], #batch-start, #raw-form button, #refresh-btn").forEach(b => { b.disabled = !s.connected || busy; });
+  $$("[data-action], [data-tray], #batch-start, #copy-start, #raw-form button, #refresh-btn").forEach(b => { b.disabled = !s.connected || busy; });
   $("#batch-stop").disabled = !busy;
+  $("#copy-stop").disabled = !busy;
   $$("[data-sim]").forEach(b => { b.disabled = b.dataset.sim === "reset" && busy; });
   $("input[value=simulated]").disabled = s.connected && s.mode !== "sim";
 
@@ -188,6 +221,8 @@ function render() {
   $("#st-rejected").textContent = b.rejected ?? 0;
   $("#st-current").textContent = b.running ? (b.current || "loading…") : "—";
 
+  renderCopy(b);
+
   // results
   const r = s.last_result;
   if (r && !busy && JSON.stringify(r) !== lastResultSeen) {
@@ -199,6 +234,56 @@ function render() {
 
   appendLog(s.log || []);
   handlePrompt(s.prompt);
+}
+
+function examplePattern(pattern) {
+  const d = new Date(), p2 = n => String(n).padStart(2, "0");
+  const vals = { label: "MY_DISC", n: "1", date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+    time: `${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}` };
+  return (pattern || "{label}").replace(/\{(\w+)\}/g, (m, k) => vals[k] ?? m);
+}
+
+function fmtSize(n) {
+  for (const u of ["B", "KB", "MB", "GB"]) {
+    if (n < 1024 || u === "GB") return u === "B" ? `${n} B` : `${n.toFixed(1)} ${u}`;
+    n /= 1024;
+  }
+}
+
+let historyKey = null;
+function renderCopy(b) {
+  const isCopy = b.kind === "copy";
+  $("#cp-processed").textContent = isCopy ? b.processed : 0;
+  $("#cp-accepted").textContent = isCopy ? b.accepted : 0;
+  $("#cp-rejected").textContent = isCopy ? b.rejected : 0;
+  $("#cp-current").textContent = isCopy && b.running ? (b.current || "loading…") : "—";
+
+  const c = isCopy && b.running ? b.copy : null;
+  $("#copy-now").hidden = !c;
+  if (c) {
+    $("#copy-label").textContent = c.label || b.current || "Loading disc…";
+    $("#copy-phase").textContent = c.phase || "";
+    const pct = c.total ? Math.round(100 * c.done / c.total) : 0;
+    $("#copy-bar").style.width = (c.phase === "copying" ? pct : 0) + "%";
+    $("#copy-detail").textContent = c.phase === "copying"
+      ? `${pct}% · ${fmtSize(c.done)} of ${fmtSize(c.total)}${c.file ? " · " + c.file : ""}`
+      : (c.folder || "");
+    $("#copy-detail").title = c.folder || "";
+  }
+
+  const hist = isCopy ? b.history || [] : [];
+  const key = JSON.stringify(hist);
+  if (key === historyKey) return;
+  historyKey = key;
+  $("#copy-history").hidden = !hist.length;
+  $("#copy-history tbody").replaceChildren(...hist.map(h => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${h.n}</td><td>${esc(h.label)}</td>` +
+      `<td>${h.ok ? `<span class="ok">copied</span><br><span class="note">${h.files} files · ${fmtSize(h.bytes)}</span>`
+        : `<span class="err">failed</span><br><span class="err-msg">${esc(h.error || "")}</span>`}</td>` +
+      `<td>${esc(h.folder || "—")}</td>`;
+    return tr;
+  }));
 }
 
 function syncSlider(id, value, fmt, outId) {
@@ -296,13 +381,18 @@ function handlePrompt(p) {
   shownPromptId = p.id;
   $("#prompt-title").textContent = p.title;
   $("#prompt-text").textContent = p.text;
+  const input = $("#prompt-input");
+  const hasInput = p.input != null;
+  input.hidden = !hasInput;
+  if (hasInput) input.value = p.input;
   const row = $("#prompt-buttons");
   row.replaceChildren();
   for (const label of p.buttons) {
     const b = document.createElement("button");
     b.textContent = label;
-    b.className = label === "Reject" ? "stop" : "primary";
-    b.addEventListener("click", () => post("/api/answer", { id: p.id, value: label }));
+    b.className = label === "Reject" || label.startsWith("Skip") ? "stop" : "primary";
+    b.addEventListener("click", () => post("/api/answer",
+      hasInput ? { id: p.id, value: label, text: input.value } : { id: p.id, value: label }));
     row.append(b);
   }
   const stop = document.createElement("button");
@@ -310,6 +400,7 @@ function handlePrompt(p) {
   stop.addEventListener("click", () => post("/api/stop"));
   row.append(stop);
   dlg.showModal();
+  if (hasInput) { input.focus(); input.select(); }
 }
 
 function esc(s) {

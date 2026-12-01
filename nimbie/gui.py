@@ -22,6 +22,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Dict, Optional
 
+from . import copier
 from .simulator import HAS_PYUSB, SimulatedHardware, SimulatedNimbie
 from .driver import HardwareStateError, Nimbie
 
@@ -67,9 +68,10 @@ class Controller:
         self.log_lock = threading.Lock()
         self.state = None
         self.raw_state = None
-        self.prompt = None  # {"id", "kind", "title", "text", "buttons"}
+        self.prompt = None  # {"id", "kind", "title", "text", "buttons", "input"}
         self._prompt_event = threading.Event()
         self._prompt_answer = None
+        self._prompt_text = None
         self.batch = None
         self.last_result = None
 
@@ -220,17 +222,22 @@ class Controller:
         self.emit("warn", "Stop requested")
 
     # ----- prompts (callbacks that need a human) ---------------------------
-    def ask(self, kind, title, text, buttons):
+    def ask(self, kind, title, text, buttons, input=None):
+        """Show a prompt and wait. With `input`, also shows a text field
+        prefilled with it; read the typed text from self._prompt_text."""
         self._prompt_event.clear()
+        self._prompt_text = input
         self.prompt = {"id": secrets.token_hex(4), "kind": kind, "title": title,
-                       "text": text, "buttons": buttons}
+                       "text": text, "buttons": buttons, "input": input}
         self._prompt_event.wait()
         self.prompt = None
         self.check_stop()
         return self._prompt_answer
 
-    def answer(self, value) -> None:
+    def answer(self, value, text=None) -> None:
         self._prompt_answer = value
+        if text is not None:
+            self._prompt_text = str(text)
         self._prompt_event.set()
 
     # ----- batch processing via map_over_disks -----------------------------
@@ -296,6 +303,147 @@ class Controller:
         name = "map_over_disks_forever(callback)" if forever else "map_over_disks(callback)"
         self.start_job(name, run, cancellable=True)
 
+    # ----- copy each disc to a folder --------------------------------------
+    def start_copy(self, opts: Dict) -> None:
+        """Load each disc, copy its files to a new folder, then accept it
+        (copy succeeded) or reject it (copy failed), and load the next."""
+        base = os.path.abspath(os.path.expanduser(str(opts.get("dest", "")).strip() or "~/Nimbie Copies"))
+        pattern = str(opts.get("pattern", "")).strip() or "{label}"
+        ask_name = bool(opts.get("ask_name"))
+        disc_path = os.path.expanduser(str(opts.get("disc_path", "")).strip())
+        timeout = max(5.0, float(opts.get("mount_timeout", 90)))
+        forever = bool(opts.get("forever"))
+        sim = self.mode == "sim"
+        if not sim and not disc_path and not copier.auto_detect_supported():
+            raise Exception(f"Automatic disc detection isn't available on {platform.system()}. "
+                            "Enter the disc location (for example D:\\).")
+        os.makedirs(base, exist_ok=True)
+        if not os.access(base, os.W_OK):
+            raise Exception(f"Can't write to {base}")
+
+        self.batch = {"running": True, "kind": "copy", "strategy": "copy", "forever": forever,
+                      "processed": 0, "accepted": 0, "rejected": 0, "current": None,
+                      "dest": base, "copy": None, "history": []}
+
+        def set_copy(**kw):
+            self.batch["copy"] = {**(self.batch.get("copy") or {}), **kw}
+
+        def finish(entry, ok):
+            self.batch["processed"] += 1
+            self.batch["accepted" if ok else "rejected"] += 1
+            self.batch["history"] = ([{**entry, "ok": ok}] + self.batch["history"])[:50]
+            set_copy(phase="unloading")
+            self.emit("decision", f"{'Copied' if ok else 'Failed'} {entry['label']} → "
+                                  f"{'accept' if ok else 'reject'} bin")
+            return ok
+
+        def callback() -> bool:
+            self.check_stop()
+            n = self.batch["processed"] + 1
+            self.batch["current"] = f"disc {n}"
+            self.batch["copy"] = {"phase": "waiting for disc to mount", "label": None,
+                                  "folder": None, "done": 0, "total": 0, "file": ""}
+            entry = {"n": n, "label": f"disc {n}", "folder": None, "files": 0, "bytes": 0, "error": None}
+            disc = None
+            folder = None
+            try:
+                if sim:
+                    d = self.hw.current_disk()
+                    disc = {"device": None, "path": None, "label": f"SIM_DISC_{d['id'] if d else n}"}
+                    entry["label"] = disc["label"]
+                    if d and not d["good"]:
+                        raise copier.DiscNotFound("Simulated disc is unreadable")
+                else:
+                    self.emit("info", "Waiting for the disc to mount"
+                                      + (f" at {disc_path}" if disc_path else "") + "…")
+                    disc = copier.wait_for_disc(timeout, self.check_stop, disc_path)
+                    self.emit("info", f"Found disc \"{disc['label']}\" at {disc['path']}")
+                entry["label"] = disc["label"]
+                self.batch["current"] = disc["label"]
+                set_copy(label=disc["label"])
+
+                name = copier.render_name(pattern, disc["label"], n)
+                if ask_name:
+                    set_copy(phase="waiting for a folder name")
+                    choice = self.ask("name", f"Name the folder for \"{disc['label']}\"",
+                                      f"The disc's files will be copied into a new folder in {base}.",
+                                      ["Copy", "Skip disc"], input=name)
+                    if choice != "Copy":
+                        entry["error"] = "skipped"
+                        self.emit("warn", f"Skipped {disc['label']}")
+                        return finish(entry, False)
+                    name = self._prompt_text or name
+                folder = copier.unique_dir(base, copier.safe_name(name, f"disc {n}"))
+                entry["folder"] = folder
+                set_copy(phase="copying", folder=folder)
+                self.emit("info", f"Copying to {folder}")
+
+                def progress(done, total, file):
+                    set_copy(done=done, total=total, file=file)
+
+                if sim:
+                    result = self._simulated_copy(disc, folder, progress)
+                else:
+                    result = copier.copy_tree(disc["path"], folder, self.check_stop, progress)
+                entry["files"], entry["bytes"] = result["files"], result["bytes"]
+                for err in result["errors"][:10]:
+                    self.emit("error", "  " + err)
+                if result["errors"]:
+                    raise Exception(f"{len(result['errors'])} file(s) couldn't be read")
+                if result["files"] == 0:
+                    raise Exception("The disc has no files")
+                self.emit("result", f"Copied {result['files']} files ({_size(result['bytes'])}) to {folder}")
+                return finish(entry, True)
+            except Cancelled:
+                if folder and os.path.isdir(folder):
+                    self._mark_incomplete(folder)
+                raise
+            except Exception as e:  # noqa: BLE001
+                entry["error"] = str(e)
+                self.emit("error", f"{disc['label'] if disc else 'Disc'}: {e}")
+                if folder and os.path.isdir(folder):
+                    entry["folder"] = self._mark_incomplete(folder)
+                return finish(entry, False)
+            finally:
+                if disc and not sim:
+                    set_copy(phase="unmounting")
+                    err = copier.unmount(disc)
+                    if err:
+                        self.emit("warn", f"Unmount: {err}")
+
+        def run():
+            self.emit("info", f"Copying discs into {base}")
+            if forever:
+                self.nimbie.map_over_disks_forever(callback)
+            else:
+                self.nimbie.map_over_disks(callback)
+                self.emit("info", f"Input queue empty: {self.batch['accepted']} copied, "
+                                  f"{self.batch['rejected']} failed")
+
+        self.start_job("copy discs" + (" (forever)" if forever else ""), run, cancellable=True)
+
+    def _mark_incomplete(self, folder: str) -> str:
+        target = copier.unique_dir(os.path.dirname(folder), os.path.basename(folder) + " (incomplete)")
+        try:
+            os.rename(folder, target)
+            self.emit("warn", f"Partial copy left at {target}")
+            return target
+        except OSError:
+            return folder
+
+    def _simulated_copy(self, disc, folder, progress) -> Dict:
+        """Simulator stand-in for copy_tree: writes one small info file."""
+        total = 4 * 1024 * 1024
+        steps = 20
+        for i in range(steps + 1):
+            self.check_stop()
+            progress(total * i // steps, total, f"DATA/TRACK{i // 5 + 1:02}.BIN")
+            time.sleep(0.06)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "SIMULATED_DISC.txt"), "w") as f:
+            f.write(f"Simulated copy of {disc['label']} made {time.ctime()}\n")
+        return {"files": 1, "bytes": total, "errors": []}
+
     def status(self, since: int) -> Dict:
         return {
             "connected": self.nimbie is not None,
@@ -318,6 +466,13 @@ def _parse_state(state_str: str) -> Dict[str, bool]:
             "disk_in_open_tray": state_str[4] == "1",
             "disk_lifted": state_str[5] == "1",
             "tray_out": state_str[6] == "1"}
+
+
+def _size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
 
 
 def _printable(b: bytes) -> str:
@@ -404,6 +559,8 @@ def make_handler(ctl: Controller, token: str):
                     "tray_backends": [{"id": k, "label": v[0]} for k, v in TRAY_BACKENDS.items()]
                     + [{"id": "manual", "label": "Manual (prompt me)"}],
                     "codes": status_code_table(),
+                    "default_dest": os.path.join(os.path.expanduser("~"), "Nimbie Copies"),
+                    "auto_detect": copier.auto_detect_supported(),
                 })
             else:
                 self._send(404, {"error": "not found"})
@@ -453,11 +610,13 @@ def make_handler(ctl: Controller, token: str):
                 ctl.start_job("send_command(" + ", ".join(f"0x{b:02X}" for b in data) + ")", raw)
             elif path == "/api/batch":
                 ctl.start_batch(body)
+            elif path == "/api/copy":
+                ctl.start_copy(body)
             elif path == "/api/stop":
                 ctl.stop()
             elif path == "/api/answer":
                 if ctl.prompt and ctl.prompt["id"] == body.get("id"):
-                    ctl.answer(body.get("value"))
+                    ctl.answer(body.get("value"), body.get("text"))
             elif path == "/api/sim":
                 hw = ctl.hw
                 if hw is None:

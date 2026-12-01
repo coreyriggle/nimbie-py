@@ -42,6 +42,7 @@ nimbie-gui --port 9000 --no-browser
 
 A local web control panel that uses every part of the driver:
 
+- **Copy discs**: loads each disc, waits for it to mount, copies its files into a new folder, unmounts it, and unloads it into the accept bin (copy worked) or reject bin (no disc mounted, unreadable files, or skipped). Then it loads the next disc. Folder names come from a pattern using `{label}` (the disc's volume name), `{n}`, `{date}` and `{time}`, or you can type a name for each disc. If a folder already exists, " (2)" is added. A copy that fails or is stopped partway is renamed "… (incomplete)". The disc is found automatically on macOS and Linux; elsewhere, or if detection fails, enter the path where the disc mounts.
 - **Machine diagram and sensors**: a live view of the input stack, dropper, drive tray and bins, plus the four `get_state()` flags and the raw state string.
 - **Controls**: the high-level sequences (`load_next_disk`, `accept_current_disk`, `reject_current_disk`), the dropper commands (`place_disk`, `lift_disk`, `accept_disk`, `reject_disk`), the tray functions and the query helpers.
 - **Batch run**: `map_over_disks` and `map_over_disks_forever`, with a choice of callback: ask me, random, accept all, reject all, a shell command (exit status 0 accepts), or a simulated read. Includes Stop.

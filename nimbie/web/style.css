@@ -152,3 +152,23 @@ dialog p { color: var(--muted); }
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
   padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80vw; }
 #toast.show { opacity: 1; }
+
+/* copy discs */
+.field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+.field input[type=text] { width: 100%; font-size: 13px; color: var(--ink); }
+.field .note { margin: 0; font-size: 12px; }
+#copy-form > .check { margin-bottom: 12px; font-size: 13px; }
+#copy-form > .row { margin-bottom: 12px; }
+details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+details summary { cursor: pointer; }
+details[open] summary { margin-bottom: 8px; }
+.copy-now { background: var(--frame); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.copy-now .row { justify-content: space-between; }
+.copy-now .note { margin: 0; }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 8px 0 6px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.mono { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#copy-history { margin-top: 12px; }
+#copy-history td:last-child { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+#copy-history .err-msg { color: var(--bad); font-size: 12px; }
+#prompt-input { width: 100%; margin-bottom: 14px; }

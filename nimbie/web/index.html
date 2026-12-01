@@ -105,13 +105,60 @@
 
   <section class="right">
     <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="controls" aria-selected="true">Controls</button>
+      <button role="tab" data-tab="copy" aria-selected="true">Copy discs</button>
+      <button role="tab" data-tab="controls" aria-selected="false">Controls</button>
       <button role="tab" data-tab="batch">Batch run</button>
       <button role="tab" data-tab="raw">Raw commands</button>
       <button role="tab" data-tab="codes">Status codes</button>
     </nav>
 
-    <div class="tab card" id="tab-controls">
+    <div class="tab card" id="tab-copy">
+      <h3>Copy each disc to a folder</h3>
+      <p class="note">Loads a disc, waits for it to mount, copies its files into a new folder, then unloads it:
+        to the <b>accept</b> bin if the copy worked, the <b>reject</b> bin if it didn't. Then it loads the next disc.</p>
+      <form id="copy-form">
+        <label class="field">Save folders in
+          <input type="text" id="copy-dest" spellcheck="false" required></label>
+        <label class="field">Folder name
+          <input type="text" id="copy-pattern" value="{label}" spellcheck="false">
+          <span class="note">Use <code>{label}</code> disc name, <code>{n}</code> disc number in this run,
+            <code>{date}</code>, <code>{time}</code>. Example: <code>{date} {label}</code> → <code id="copy-example"></code>.
+            If a folder already exists, “(2)” is added.</span></label>
+        <label class="check"><input type="checkbox" id="copy-ask"> Ask me to name each folder (prefilled from the pattern)</label>
+        <details id="copy-advanced">
+          <summary>Disc detection</summary>
+          <label class="field">Disc location
+            <input type="text" id="copy-disc-path" spellcheck="false" placeholder="Leave blank to detect automatically">
+            <span class="note" id="copy-detect-note">Detects the mounted disc with drutil/diskutil (macOS) or lsblk (Linux).
+              Set a path only if detection doesn't work, e.g. <code>/media/cdrom</code> or <code>D:\</code>.</span></label>
+          <label>Wait up to <input type="number" id="copy-timeout" value="90" min="5" step="5"> s for the disc to mount,
+            then reject it as unreadable</label>
+        </details>
+        <div class="row wrap">
+          <label class="check"><input type="checkbox" id="copy-forever"> Keep going: wait for more discs when the stack is empty</label>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary" id="copy-start">Start copying</button>
+          <button type="button" class="stop" id="copy-stop">Stop</button>
+        </div>
+      </form>
+      <div class="copy-now" id="copy-now" hidden>
+        <div class="row"><b id="copy-label">—</b><span class="note" id="copy-phase"></span></div>
+        <div class="bar"><i id="copy-bar"></i></div>
+        <div class="note mono" id="copy-detail"></div>
+      </div>
+      <div class="stats">
+        <div><span id="cp-processed">0</span>discs</div>
+        <div class="good"><span id="cp-accepted">0</span>copied</div>
+        <div class="bad"><span id="cp-rejected">0</span>failed</div>
+        <div><span id="cp-current">—</span>current</div>
+      </div>
+      <table id="copy-history" hidden>
+        <thead><tr><th>#</th><th>Disc</th><th>Result</th><th>Folder</th></tr></thead><tbody></tbody>
+      </table>
+    </div>
+
+    <div class="tab card" id="tab-controls" hidden>
       <h3>High-level sequences</h3>
       <p class="note">Each one combines the tray and dropper steps, checking the tray state first.</p>
       <div class="actions">
@@ -232,6 +279,7 @@
   <form method="dialog">
     <h2 id="prompt-title"></h2>
     <p id="prompt-text"></p>
+    <input type="text" id="prompt-input" spellcheck="false" hidden>
     <div class="row" id="prompt-buttons"></div>
   </form>
 </dialog>
