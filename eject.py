@@ -1,13 +1,2 @@
-import subprocess
-
-def open_tray():
-    result = subprocess.run(["eject"])
-    if result.returncode != 0:
-        raise Exception("Failed to open tray")
-
-
-def close_tray():
-    result = subprocess.run(["eject", "-t"])
-    if result.returncode != 0:
-        raise Exception("Failed to close tray")
-    
+# Compatibility shim: moved to nimbie/eject.py
+from nimbie.eject import open_tray, close_tray  # noqa: F401

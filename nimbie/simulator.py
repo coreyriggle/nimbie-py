@@ -8,7 +8,7 @@ extract_statuscode, decode_statuscode, try_command, the high-level helpers
 and map_over_disks) runs unmodified on top of it.
 
 pyusb is not needed to use the simulator: if it is missing, a minimal stand-in
-for the `usb` package is installed so that `driver` can still be imported.
+for the `usb` package is installed so that `nimbie.driver` can still be imported.
 """
 
 import random
@@ -22,7 +22,7 @@ from typing import Dict, List, Optional
 
 
 def ensure_driver_importable() -> bool:
-    """Make `import driver` work. Returns True if real pyusb is available."""
+    """Make `import nimbie.driver` work. Returns True if real pyusb is available."""
     try:
         import usb.core  # noqa: F401
         import usb.util  # noqa: F401
@@ -52,7 +52,7 @@ def ensure_driver_importable() -> bool:
 
 
 HAS_PYUSB = ensure_driver_importable()
-from driver import Nimbie  # noqa: E402
+from .driver import Nimbie  # noqa: E402
 
 
 class SimulatedHardware:
@@ -217,7 +217,7 @@ class SimulatedNimbie(Nimbie):
 
 
 if __name__ == "__main__":
-    # Quick self-test: run map_over_disks over a simulated stack
+    # Quick self-test (python -m nimbie.simulator): run map_over_disks over a simulated stack
     hw = SimulatedHardware(disks=5, latency=0)
     n = SimulatedNimbie(hw)
     n.map_over_disks(lambda: hw.current_disk()["good"])

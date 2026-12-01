@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nimbie"
+dynamic = ["version"]
+description = "Python driver and web control panel for the Acronova Nimbie NB21 disc autoloader"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = [
+    "pyusb>=1.0.2",
+    "libusb-package>=1.0.26",
+]
+
+[project.scripts]
+nimbie-gui = "nimbie.gui:main"
+
+[project.urls]
+Source = "https://github.com/coreyriggle/nimbie-py"
+
+[tool.setuptools]
+packages = ["nimbie"]
+
+[tool.setuptools.package-data]
+nimbie = ["web/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "nimbie.__version__" }

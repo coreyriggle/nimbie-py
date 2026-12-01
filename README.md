@@ -1,16 +1,41 @@
 # nimbie-py
-Python driver for acronova's nimbie NB21
+Python driver and web control panel for Acronova's Nimbie NB21 disc autoloader.
 
+## Install
 
-# Using this Project
-1. Edit `eject.py` to work with your operating system
-2. In your own python source file, import Nimbie (`from driver import Nimbie` should do it). Then, instantiate `Nimbie` and call its `map_over_disks` or `map_over_disks_forever` function, passing it a callback that does whatever you need to do with each disk. The callback can return True or False to accept or reject the disk.
+You need Python 3.9 or newer. The easiest way is [pipx](https://pipx.pypa.io), which installs the `nimbie-gui` command in its own environment:
+
+```
+pipx install git+https://github.com/coreyriggle/nimbie-py
+nimbie-gui
+```
+
+With plain pip, use a virtual environment:
+
+```
+python3 -m venv nimbie-env
+nimbie-env/bin/pip install git+https://github.com/coreyriggle/nimbie-py
+nimbie-env/bin/nimbie-gui
+```
+
+To install a specific release, add its tag to the URL, for example `git+https://github.com/coreyriggle/nimbie-py@v0.1.0`.
+
+libusb comes bundled through the `libusb-package` dependency, so you don't need to install it separately on macOS, Linux or Windows.
+
+### Platform notes
+- **Linux:** by default only root can open USB devices. To use the Nimbie as a normal user, add a udev rule, then unplug and replug it:
+  ```
+  echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="1723", ATTR{idProduct}=="0945", MODE="0666"' | sudo tee /etc/udev/rules.d/99-nimbie.rules
+  sudo udevadm control --reload-rules
+  ```
+- **Windows:** use [Zadig](https://zadig.akeo.ie) to assign the WinUSB driver to the Nimbie. The GUI has no built-in tray control on Windows, so choose Manual tray control.
+- **macOS:** works as installed. Use the `drutil` tray control.
 
 ## GUI
 
 ```
-python3 gui.py            # opens http://127.0.0.1:8021/ in your browser
-python3 gui.py --port 9000 --no-browser
+nimbie-gui                      # opens http://127.0.0.1:8021/ in your browser
+nimbie-gui --port 9000 --no-browser
 ```
 
 A local web control panel that uses every part of the driver:
@@ -22,8 +47,38 @@ A local web control panel that uses every part of the driver:
 - **Status codes**: what `decode_statuscode` returns for each code.
 - **Log**: every USB packet sent and received, tray calls, callback decisions and errors.
 
-Choose **Simulator** to try all of this without hardware ([simulator.py](simulator.py) answers the same USB packets as an NB21 and runs the unmodified driver). Choose **USB device** for a real NB21: this needs `pip install -r requirements.txt` and libusb. For tray control, pick `eject` (Linux), `drutil` (macOS), or Manual, which asks you to move the tray yourself.
+Choose **Simulator** to try all of this without hardware ([nimbie/simulator.py](nimbie/simulator.py) answers the same USB packets as an NB21 and runs the unmodified driver). Choose **USB device** for a real NB21. For tray control, pick `eject` (Linux), `drutil` (macOS), or Manual, which asks you to move the tray yourself.
 
-The server listens only on 127.0.0.1. API calls require a token that is embedded in the page, so other websites can't send commands to it.
+If port 8021 is taken, the GUI picks a free port and prints its address. The server listens only on 127.0.0.1, and API calls require a token embedded in the page, so other websites can't send commands to it.
 
-If anyone wants to clean this up and submit it to PyPi as a real package, feel free to. I unfortunately don't have time at the moment to do this myself.
+## Using the driver in your own code
+
+```python
+from nimbie.driver import Nimbie
+
+def process_disk():
+    # Read or rip the disk in the drive here.
+    return True  # True accepts the disk, False rejects it
+
+Nimbie().map_over_disks(process_disk)
+```
+
+The tray belongs to the optical drive, so the OS opens and closes it. By default the driver uses Linux's `eject` command. On another OS, pass your own functions, for example on macOS:
+
+```python
+import subprocess
+Nimbie(open_tray_fn=lambda: subprocess.run(["drutil", "tray", "eject"], check=True),
+       close_tray_fn=lambda: subprocess.run(["drutil", "tray", "close"], check=True))
+```
+
+Use `map_over_disks_forever` to wait for more disks after the input stack empties.
+
+## Running from a source checkout
+
+```
+git clone https://github.com/coreyriggle/nimbie-py && cd nimbie-py
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/nimbie-gui
+```
+
+The top-level `driver.py`, `eject.py` and `gui.py` are kept so that older code using `from driver import Nimbie` still works.
