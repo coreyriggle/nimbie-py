@@ -51,6 +51,18 @@ class TrayInvalidStateError(HardwareStateError):
 class DropperError(HardwareStateError):
     pass
 
+VENDOR_ID = 0x1723
+PRODUCT_ID = 0x0945
+
+
+def device_present() -> bool:
+    """Whether an NB21 is plugged in (doesn't open or claim it)."""
+    try:
+        return usb.core.find(idVendor=VENDOR_ID, idProduct=PRODUCT_ID, backend=_usb_backend()) is not None
+    except Exception:
+        return False
+
+
 class Nimbie:
     def __init__(self, open_tray_fn: Optional[Callable] = open_tray, close_tray_fn: Optional[Callable] = close_tray):
         """Detect the connected Nimbie"""
@@ -58,7 +70,7 @@ class Nimbie:
         self.open_tray_fn = open_tray_fn
         self.close_tray_fn = close_tray_fn
         
-        dev = usb.core.find(idVendor=0x1723, idProduct=0x0945, backend=_usb_backend())
+        dev = usb.core.find(idVendor=VENDOR_ID, idProduct=PRODUCT_ID, backend=_usb_backend())
         if dev is None:
             raise ValueError('Device not found')# was it found?
 

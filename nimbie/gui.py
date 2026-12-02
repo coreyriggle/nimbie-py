@@ -24,7 +24,7 @@ from typing import Callable, Dict, Optional
 
 from . import copier
 from .simulator import HAS_PYUSB, SimulatedHardware, SimulatedNimbie
-from .driver import HardwareStateError, Nimbie
+from .driver import HardwareStateError, Nimbie, device_present
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 STATIC = {"/": ("index.html", "text/html"),
@@ -555,6 +555,7 @@ def make_handler(ctl: Controller, token: str):
                 default_tray = "drutil" if platform.system() == "Darwin" else "eject"
                 self._send(200, {
                     "has_pyusb": HAS_PYUSB, "platform": platform.system(),
+                    "usb_detected": HAS_PYUSB and device_present(),
                     "default_tray": default_tray,
                     "tray_backends": [{"id": k, "label": v[0]} for k, v in TRAY_BACKENDS.items()]
                     + [{"id": "manual", "label": "Manual (prompt me)"}],
@@ -645,11 +646,30 @@ def make_handler(ctl: Controller, token: str):
     return Handler
 
 
+def _ensure_system_path() -> None:
+    """Make sure the OS's own tool folders are on PATH.
+
+    The tray backends (drutil, eject), disc detection (diskutil, lsblk) and
+    opening the browser (osascript on macOS) all run system programs. If the
+    user's shell PATH has lost /usr/bin or /usr/sbin, add them back for this
+    process so those programs are still found.
+    """
+    if os.name != "posix":
+        return
+    parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    missing = [d for d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
+               if d not in parts and os.path.isdir(d)]
+    if missing:
+        os.environ["PATH"] = os.pathsep.join(parts + missing)
+        print(f"Note: added {', '.join(missing)} to PATH (missing from your shell's PATH)", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8021)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
+    _ensure_system_path()
 
     token = secrets.token_urlsafe(16)
     ctl = Controller()

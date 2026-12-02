@@ -147,6 +147,15 @@ async function init() {
   $("#clear-log").addEventListener("click", () => { $("#log").innerHTML = ""; });
 
   await refresh();
+  // An NB21 is plugged in: select it and connect straight away
+  if (info.usb_detected && !status.connected) {
+    $("#mode").value = "usb";
+    syncTraySelect();
+    toast("NB21 detected: connecting");
+    await post("/api/connect", { mode: "usb", tray: $("#tray").value });
+  } else if (info.usb_detected) {
+    $("#mode").value = status.mode || "usb";
+  }
   setInterval(refresh, 300);
   setInterval(() => {
     if (status.connected && !status.job && $("#autopoll").checked) api("/api/poll", {}).catch(() => {});

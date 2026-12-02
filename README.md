@@ -66,12 +66,12 @@ def process_disk():
 Nimbie().map_over_disks(process_disk)
 ```
 
-The tray belongs to the optical drive, so the OS opens and closes it. By default the driver uses Linux's `eject` command. On another OS, pass your own functions, for example on macOS:
+The tray belongs to the optical drive, so the OS opens and closes it. By default the driver uses `drutil tray eject` / `drutil tray close` on macOS and `eject` / `eject -t` on Linux. On another OS, or to control the tray some other way, pass your own functions:
 
 ```python
 import subprocess
-Nimbie(open_tray_fn=lambda: subprocess.run(["drutil", "tray", "eject"], check=True),
-       close_tray_fn=lambda: subprocess.run(["drutil", "tray", "close"], check=True))
+Nimbie(open_tray_fn=lambda: subprocess.run(["my-tray-tool", "open"], check=True),
+       close_tray_fn=lambda: subprocess.run(["my-tray-tool", "close"], check=True))
 ```
 
 Use `map_over_disks_forever` to wait for more disks after the input stack empties.
