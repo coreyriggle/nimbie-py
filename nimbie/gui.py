@@ -24,7 +24,7 @@ from typing import Callable, Dict, Optional
 
 from . import copier
 from .simulator import HAS_PYUSB, SimulatedHardware, SimulatedNimbie
-from .driver import HardwareStateError, Nimbie, device_present
+from .driver import DropperError, HardwareStateError, Nimbie, device_present
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 STATIC = {"/": ("index.html", "text/html"),
@@ -203,6 +203,10 @@ class Controller:
         try:
             self.raw_state = self.nimbie.get_state_string()
             self.state = _parse_state(self.raw_state)
+        except (HardwareStateError, ValueError) as e:
+            # e.g. the NB21 answers with AT+S03 while in a dropper error
+            self.raw_state = f"{type(e).__name__}: {e}"
+            self.state = None
         finally:
             self.local.quiet = False
 
@@ -293,6 +297,7 @@ class Controller:
             return decision
 
         def run():
+            self._clear_dropper()
             if forever:
                 self.emit("info", "map_over_disks_forever: waits for more disks when the queue empties")
                 self.nimbie.map_over_disks_forever(callback)
@@ -414,6 +419,7 @@ class Controller:
                 set_copy(phase="unloading")
 
         def run():
+            self._clear_dropper()
             self.emit("info", f"Copying discs into {base}")
             if forever:
                 self.nimbie.map_over_disks_forever(callback)
@@ -445,6 +451,29 @@ class Controller:
         with open(os.path.join(folder, "SIMULATED_DISC.txt"), "w") as f:
             f.write(f"Simulated copy of {disc['label']} made {time.ctime()}\n")
         return {"files": 1, "bytes": total, "errors": []}
+
+    def _clear_dropper(self) -> None:
+        """Before a run: if the dropper is still holding a disc (e.g. an
+        earlier run stopped while unloading), ask which bin to drop it in."""
+        n = self.nimbie
+        try:
+            st = n.get_state()
+        except DropperError:
+            st = None  # NB21 is in a dropper error; most likely holding a disc
+        if st is not None and not st["disk_lifted"]:
+            return
+        self.emit("warn", "The dropper is holding a disc" if st else
+                  "The NB21 reports a dropper error (AT+S03): it may be holding a disc")
+        choice = self.ask("dropper", "The dropper is holding a disc",
+                          "Probably left from an earlier run that stopped while unloading. "
+                          "Drop it into a bin before starting? The tray will close first.",
+                          ["Drop into reject bin", "Drop into accept bin"])
+        self.emit("info", f"Closing the tray and dropping the held disc ({choice.lower()})")
+        n.close_tray_fn()
+        n.accept_disk() if "accept" in choice else n.reject_disk()
+        st = n.get_state()  # raises if the NB21 is still in an error state
+        if st["disk_lifted"]:
+            raise DropperError("The dropper is still holding a disc. Clear it by hand, then start again.")
 
     def status(self, since: int) -> Dict:
         return {

@@ -285,9 +285,22 @@ class Nimbie:
         }
 
     def get_state_string(self) -> str:
-        """Query the Nimbie and return its raw state string"""
+        """Query the Nimbie and return its raw state string
+
+        While the Nimbie is in an error state (for example a dropper error,
+        AT+S03) it answers the state query with that error code instead of
+        a state string; this raises the matching error.
+        """
         self.send_command(0x43)
-        return self.extract_state_string(self.last_response)
+        state = self.extract_state_string(self.last_response)
+        if isinstance(state, str) and state.startswith("AT+"):
+            decoded = self.decode_statuscode(state)
+            if isinstance(decoded, Exception):
+                raise decoded
+            raise ValueError(f"Expected a state string from nimbie, got {state!r}")
+        if not isinstance(state, str) or len(state) < 7:
+            raise ValueError(f"Expected a state string from nimbie, got {state!r}")
+        return state
 
     def disk_available(self) -> bool:
         """Whether or not a disk is available in the input queue"""
