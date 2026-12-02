@@ -8,6 +8,7 @@ let lastLogId = 0;
 let status = { connected: false };
 let shownPromptId = null;
 let lastResultSeen = null;
+let defaultTray = "eject";
 
 // ---------- API ----------
 async function api(path, body) {
@@ -44,7 +45,10 @@ function toast(msg) {
 async function init() {
   const info = await api("/api/info");
   const traySel = $("#tray");
-  for (const b of info.tray_backends) traySel.add(new Option(b.label, b.id, false, b.id === info.default_tray));
+  defaultTray = info.default_tray;
+  // List this computer's tray control first, then the rest
+  const backends = [...info.tray_backends].sort((a, b) => (b.id === defaultTray) - (a.id === defaultTray));
+  for (const b of backends) traySel.add(new Option(b.label, b.id, false, b.id === defaultTray));
   traySel.add(new Option("Simulated drive", "sim"));
   if (!info.has_pyusb) {
     const opt = $("#mode option[value=usb]");
@@ -166,7 +170,7 @@ function syncTraySelect() {
   const sim = $("#mode").value === "sim";
   const sel = $("#tray");
   if (sim) sel.value = "sim";
-  else if (sel.value === "sim") sel.selectedIndex = 0;
+  else if (sel.value === "sim") sel.value = defaultTray;
   sel.disabled = sim;
 }
 
