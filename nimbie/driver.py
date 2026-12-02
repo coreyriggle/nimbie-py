@@ -19,6 +19,14 @@ def _usb_backend():
 # Largest incoming packet in bytes as listed in the endpoint descriptor
 IN_SIZE = 64
 
+# Read timeouts in milliseconds. A move of the dropper takes over 10 seconds,
+# and some units hold the reply to the next command until the move ends.
+READ_TIMEOUT_MS = 20000
+MOTION_TIMEOUT_MS = 60000
+
+# Commands that move the dropper (place, lift, accept, reject)
+MOTION_COMMANDS = (0x52, 0x47)
+
 # The array -> string decoder's error message
 class NotStringError(TypeError):
     pass
@@ -88,6 +96,8 @@ class Nimbie:
             lambda e: \
             usb.util.endpoint_direction(e.bEndpointAddress) == \
             usb.util.ENDPOINT_IN)
+
+        self.read_timeout_ms = READ_TIMEOUT_MS
 
         self.out_ep = usb.util.find_descriptor(
             intf,
@@ -196,8 +206,7 @@ class Nimbie:
 
     def read_data(self) -> array:
         """Read the next message from the Nimbie as an array of integers"""
-        # Maybe have the timeout be an option instead of just 20 seconds?
-        return self.in_ep.read(IN_SIZE, 20000)
+        return self.in_ep.read(IN_SIZE, getattr(self, "read_timeout_ms", READ_TIMEOUT_MS))
 
     def read(self) -> Union[str, array]:
         """Attempt to read a null terminated string from the Nimbie
@@ -248,6 +257,32 @@ class Nimbie:
         decoded = self.decode_statuscode(result)
         if isinstance(decoded, Exception):
             raise decoded
+        if command and command[0] in MOTION_COMMANDS and self._has_state_string(self.last_response):
+            decoded = self._wait_for_motion()
+        return decoded
+
+    @staticmethod
+    def _has_state_string(response_list: List[str]) -> bool:
+        return any(isinstance(m, str) and m.startswith("{") for m in response_list)
+
+    def _wait_for_motion(self) -> str:
+        """Wait for a dropper move to finish and return its result.
+
+        Some units (e.g. firmware reporting as "NT21") answer a move command
+        at once with "OK", the state string and "AT+O", then do the move.
+        They hold the reply to the next command until the move ends, and that
+        reply carries the move's result in place of the state string.
+        """
+        self.read_timeout_ms = MOTION_TIMEOUT_MS
+        try:
+            result = self.send_command(0x43)
+        finally:
+            self.read_timeout_ms = READ_TIMEOUT_MS
+        if self._has_state_string(self.last_response):
+            return "Done"  # the move had already finished
+        decoded = self.decode_statuscode(result)
+        if isinstance(decoded, Exception):
+            raise decoded
         return decoded
         
     def place_disk(self) -> str:
@@ -291,12 +326,17 @@ class Nimbie:
         AT+S03) it answers the state query with that error code instead of
         a state string; this raises the matching error.
         """
-        self.send_command(0x43)
-        state = self.extract_state_string(self.last_response)
-        if isinstance(state, str) and state.startswith("AT+"):
+        for attempt in range(3):
+            self.send_command(0x43)
+            state = self.extract_state_string(self.last_response)
+            if not (isinstance(state, str) and state.startswith("AT+")):
+                break
             decoded = self.decode_statuscode(state)
             if isinstance(decoded, Exception):
                 raise decoded
+            # A non-error code with no state string is the result of a move
+            # that just finished (see _wait_for_motion); ask again.
+        else:
             raise ValueError(f"Expected a state string from nimbie, got {state!r}")
         if not isinstance(state, str) or len(state) < 7:
             raise ValueError(f"Expected a state string from nimbie, got {state!r}")
