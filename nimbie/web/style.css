@@ -71,6 +71,9 @@ input[type=text] { font-family: var(--mono); }
 #machine .lbl { font-size: 11px; fill: var(--muted); }
 #machine .count { font-size: 20px; font-weight: 600; fill: var(--ink); }
 #machine .unknown { fill: var(--muted); font-size: 12px; }
+#machine .lbl.small { font-size: 10px; }
+#machine .status-main { font-size: 12px; font-weight: 600; fill: var(--accent); }
+#machine .status-sub { font-size: 11px; fill: var(--muted); }
 #picker, #tray-g { transition: transform .35s ease; }
 #picker-disk, #tray-disk { transition: opacity .2s; }
 

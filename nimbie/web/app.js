@@ -199,6 +199,11 @@ function render() {
   $("#conn-pill").className = "pill" + (s.connected ? " on" : "");
   $("#connect-btn").hidden = s.connected;
   $("#disconnect-btn").hidden = !s.connected;
+  if (s.connected) {
+    // Show what we're actually connected with
+    $("#mode").value = s.mode === "sim" ? "sim" : "usb";
+    if (s.tray_backend && $(`#tray option[value="${s.tray_backend}"]`)) $("#tray").value = s.tray_backend;
+  }
   $("#mode").disabled = s.connected;
   $("#tray").disabled = s.connected || $("#mode").value === "sim";
   $("#job-pill").textContent = busy ? `Running ${s.job}` : "Idle";
@@ -312,35 +317,57 @@ function renderMachine(s) {
   const trayOut = sim ? sim.tray_out : !!(st && st.tray_out);
   const trayDisk = sim ? sim.tray_disk : (st && st.disk_in_open_tray ? { id: null, good: true } : null);
   const lifted = sim ? sim.lifted_disk : (st && st.disk_lifted ? { id: null, good: true } : null);
+  const b = s.batch || {};
+
+  // What the copy run knows about the disc in the drive. The NB21 can't
+  // sense a disc inside a closed drive, but the run knows it put one there.
+  const c = b.kind === "copy" && b.running ? b.copy : null;
+  let discText = "", phaseText = "", inDrive = false;
+  if (c && c.phase) {
+    discText = c.label || b.current || "";
+    if (c.phase === "copying") phaseText = `copying ${c.total ? Math.round(100 * c.done / c.total) : 0}%`;
+    else if (c.phase === "unloading") phaseText = c.result ? `unloading → ${c.result} bin` : "unloading";
+    else phaseText = c.phase;
+    inDrive = !trayOut && c.phase !== "unloading";
+  } else if (sim && sim.tray_disk && !sim.tray_out) {
+    discText = `Disc #${sim.tray_disk.id}`;
+    phaseText = "in the drive";
+  }
+  $("#drive-disc").textContent = discText.length > 26 ? discText.slice(0, 25) + "…" : discText;
+  $("#drive-phase").textContent = phaseText;
 
   $("#tray-g").style.transform = trayOut ? "translateX(-150px)" : "none";
-  setDisk($("#tray-disk"), trayDisk);
+  setDisk($("#tray-disk"), trayDisk || (inDrive ? { id: null, good: true } : null));
   setDisk($("#picker-disk"), lifted);
 
   // input stack
   let n = 0, label = "Input";
-  if (sim) { n = sim.queue; label = `Input · ${sim.queue} disk${sim.queue === 1 ? "" : "s"}`; }
-  else if (st) { n = st.disk_available ? 4 : 0; label = st.disk_available ? "Input · disks available" : "Input · empty"; }
+  if (sim) { n = sim.queue; label = `Input · ${sim.queue} disc${sim.queue === 1 ? "" : "s"}`; }
+  else if (st) { n = st.disk_available ? 4 : 0; label = st.disk_available ? "Input · discs waiting" : "Input · empty"; }
   $("#hopper-label").textContent = label;
   drawStack($("#hopper-disks"), Math.min(n, 18), 48, 104, 117, 5);
 
-  // bins
+  // bins: the simulator knows its bins; on real hardware count this run's results
+  const runCounts = !sim && b.accepted != null;
   for (const [which, x] of [["accept", 34], ["reject", 222]]) {
-    const count = sim ? sim[which + "ed"] : null;
+    const count = sim ? sim[which + "ed"] : runCounts ? b[which + "ed"] : null;
     drawStack($(`#${which}-disks`), Math.min(count || 0, 9), x + 12, 76, 306, 5);
-    const c = $(`#${which}-count`);
-    c.setAttribute("x", x + 120);
-    c.setAttribute("text-anchor", "end");
-    c.setAttribute("class", count == null ? "unknown" : "count");
-    c.textContent = count == null ? "not sensed" : count;
+    const el = $(`#${which}-count`);
+    el.setAttribute("x", x + 120);
+    el.setAttribute("text-anchor", "end");
+    el.setAttribute("class", count == null ? "unknown" : "count");
+    el.textContent = count == null ? "—" : count;
+    const name = which === "accept" ? "Accept bin" : "Reject bin";
+    $(`#${which}-label`).textContent = runCounts ? `${name} · ${b.running ? "this run" : "last run"}` : name;
   }
 
   let note = "";
   if (!s.connected) note = "Connect to the simulator or a USB NB21 to begin.";
-  else if (!sim) note = "Real hardware: the diagram shows only what get_state() senses. Bin counts and disks inside a closed drive are not reported.";
-  else if (sim.tray_disk && !sim.tray_out) note = `Disk #${sim.tray_disk.id} is in the drive.`;
-  else if (sim.lifted_disk) note = `The dropper is holding disk #${sim.lifted_disk.id}. Close the tray, then drop it into a bin.`;
-  else if (sim.tray_disk) note = `Disk #${sim.tray_disk.id} is on the open tray.`;
+  else if (!sim) note = "Real hardware: the NB21 reports only whether discs are waiting, not how many. " +
+    "Bin counts are this run's results, and the disc in the drive is shown from what the copy run is doing.";
+  else if (sim.tray_disk && !sim.tray_out) note = `Disc #${sim.tray_disk.id} is in the drive.`;
+  else if (sim.lifted_disk) note = `The dropper is holding disc #${sim.lifted_disk.id}. Close the tray, then drop it into a bin.`;
+  else if (sim.tray_disk) note = `Disc #${sim.tray_disk.id} is on the open tray.`;
   const d = sim && (sim.tray_disk || sim.lifted_disk);
   if (d && !d.good) note += " It is unreadable (shown in red).";
   $("#machine-note").textContent = known || !s.connected ? note : "Reading state…";

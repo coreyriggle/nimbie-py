@@ -49,20 +49,25 @@
           <rect x="44" y="150" width="112" height="9" rx="3" class="arm"/>
           <rect id="picker-disk" x="48" y="161" width="104" height="6" rx="3" class="disk" opacity="0"/>
         </g>
+        <text x="100" y="184" class="lbl" text-anchor="middle">Dropper</text>
+        <!-- what the run knows about the disc in the drive -->
+        <text id="drive-disc" x="270" y="148" class="status-main" text-anchor="middle"></text>
+        <text id="drive-phase" x="270" y="162" class="status-sub" text-anchor="middle"></text>
         <!-- drive -->
         <rect x="186" y="170" width="168" height="62" rx="6" class="frame drive"/>
         <text x="270" y="224" class="lbl" text-anchor="middle">Optical drive</text>
         <g id="tray-g">
           <rect x="196" y="188" width="140" height="10" rx="2" class="tray"/>
           <rect id="tray-disk" x="198" y="182" width="104" height="6" rx="3" class="disk" opacity="0"/>
+          <text x="266" y="210" class="lbl small" text-anchor="middle">tray</text>
         </g>
         <!-- bins -->
         <rect x="34" y="250" width="132" height="62" rx="6" class="frame bin accept"/>
-        <text x="100" y="326" class="lbl" text-anchor="middle">Accept</text>
+        <text x="100" y="326" class="lbl" text-anchor="middle" id="accept-label">Accept bin</text>
         <g id="accept-disks"></g>
         <text id="accept-count" x="100" y="286" class="count" text-anchor="middle"></text>
         <rect x="222" y="250" width="132" height="62" rx="6" class="frame bin reject"/>
-        <text x="288" y="326" class="lbl" text-anchor="middle">Reject</text>
+        <text x="288" y="326" class="lbl" text-anchor="middle" id="reject-label">Reject bin</text>
         <g id="reject-disks"></g>
         <text id="reject-count" x="288" y="286" class="count" text-anchor="middle"></text>
       </svg>
@@ -122,7 +127,7 @@
         <label class="field">Folder name
           <input type="text" id="copy-pattern" value="{label}" spellcheck="false">
           <span class="note">Use <code>{label}</code> disc name, <code>{n}</code> disc number in this run,
-            <code>{date}</code>, <code>{time}</code>. Example: <code>{date} {label}</code> → <code id="copy-example"></code>.
+            <code>{date}</code>, <code>{time}</code>. For a disc named MY_DISC, the current pattern gives <code id="copy-example"></code>.
             If a folder already exists, “(2)” is added.</span></label>
         <label class="check"><input type="checkbox" id="copy-ask"> Ask me to name each folder (prefilled from the pattern)</label>
         <details id="copy-advanced">

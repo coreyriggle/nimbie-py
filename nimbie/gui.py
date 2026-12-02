@@ -332,7 +332,7 @@ class Controller:
             self.batch["processed"] += 1
             self.batch["accepted" if ok else "rejected"] += 1
             self.batch["history"] = ([{**entry, "ok": ok}] + self.batch["history"])[:50]
-            set_copy(phase="unloading")
+            set_copy(result="accept" if ok else "reject")
             self.emit("decision", f"{'Copied' if ok else 'Failed'} {entry['label']} → "
                                   f"{'accept' if ok else 'reject'} bin")
             return ok
@@ -410,6 +410,8 @@ class Controller:
                     err = copier.unmount(disc)
                     if err:
                         self.emit("warn", f"Unmount: {err}")
+                # The driver now opens the tray and moves the disc to a bin
+                set_copy(phase="unloading")
 
         def run():
             self.emit("info", f"Copying discs into {base}")
